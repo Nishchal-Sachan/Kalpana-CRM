@@ -924,7 +924,7 @@ export default function LeadDetail() {
                             onClick={() => {
                               const isPdf = /\.pdf($|\?)/i.test(doc.url) || /\.pdf/i.test(doc.originalName || '');
                               if (isPdf) {
-                                window.open(doc.url, '_blank');
+                                window.open(doc.url, '_blank', 'noopener,noreferrer');
                               } else {
                                 setLightbox(doc.url);
                               }

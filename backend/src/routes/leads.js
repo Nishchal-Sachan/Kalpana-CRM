@@ -5,7 +5,7 @@ const Lead = require('../models/Lead');
 const User = require('../models/User');
 const { protect, adminOnly, canViewAllLeads } = require('../middleware/auth');
 const { upload, uploadMany, destroyMany, compressAndUpload } = require('../middleware/upload');
-const { isCloudinaryConfigured } = require('../config/cloudinary');
+const { cloudinary, isCloudinaryConfigured } = require('../config/cloudinary');
 const { buildLeadFilter } = require('../utils/leads');
 const { tokenPayloadForUser } = require('../utils/token');
 const { sendError } = require('../utils/sendError');
@@ -82,6 +82,40 @@ function calcPoints(stageSinceDate) {
   const since = new Date(stageSinceDate);
   const daysElapsed = Math.floor((now - since) / (1000 * 60 * 60 * 24));
   return 5 - daysElapsed;
+}
+
+function resolveDocUrl(doc) {
+  if (!doc || !doc.url) return doc;
+  const isPdf = /\.pdf($|\?)/i.test(doc.url) || /\.pdf/i.test(doc.originalName || '');
+  if (isPdf && isCloudinaryConfigured() && doc.publicId && !doc.publicId.startsWith('dev_') && !doc.publicId.startsWith('fallback_')) {
+    try {
+      const ext = (doc.originalName && doc.originalName.split('.').pop()) || 'pdf';
+      const secureUrl = cloudinary.utils.private_download_url(doc.publicId, ext, {
+        resource_type: 'image',
+        type: 'upload',
+        expires_at: Math.floor(Date.now() / 1000) + 86400 * 365,
+      });
+      return { ...doc, url: secureUrl };
+    } catch {
+      return doc;
+    }
+  }
+  return doc;
+}
+
+function formatLeadResponse(lead) {
+  if (!lead) return lead;
+  const obj = typeof lead.toObject === 'function' ? lead.toObject() : { ...lead };
+  if (obj.documents) {
+    const docs = { ...obj.documents };
+    for (const key of Object.keys(docs)) {
+      if (docs[key]) {
+        docs[key] = resolveDocUrl(docs[key]);
+      }
+    }
+    obj.documents = docs;
+  }
+  return obj;
 }
 
 const LEAD_LIST_FIELDS = [
@@ -161,7 +195,7 @@ router.get('/', protect, async (req, res) => {
 
     const totalPages = Math.max(1, Math.ceil(total / limit));
     res.json({
-      leads,
+      leads: leads.map(formatLeadResponse),
       pagination: {
         page,
         limit,
@@ -248,7 +282,7 @@ router.get('/first-paid', protect, async (req, res) => {
 
     const totalPages = Math.max(1, Math.ceil(total / limit));
     res.json({
-      leads,
+      leads: leads.map(formatLeadResponse),
       stats: {
         totalCustomers: stats.count || total,
         totalPlantCost: stats.totalPlantCost || 0,
@@ -367,7 +401,7 @@ router.get('/pending-balance', protect, async (req, res) => {
 
     const totalPages = Math.max(1, Math.ceil(total / limit));
     res.json({
-      leads,
+      leads: leads.map(formatLeadResponse),
       stats: {
         totalPendingCustomers: stats.count || total,
         totalPlantCost: stats.totalPlantCost || 0,
@@ -485,11 +519,24 @@ router.post('/bulk-delete', protect, adminOnly, async (req, res) => {
   }
 });
 
+router.get('/:id/documents/:docKey/view', async (req, res) => {
+  try {
+    const lead = await Lead.findById(req.params.id);
+    if (!lead) return res.status(404).json({ message: 'Lead not found' });
+    const doc = lead.documents?.[req.params.docKey];
+    if (!doc || !doc.url) return res.status(404).json({ message: 'Document not found' });
+    const resolved = resolveDocUrl(doc);
+    return res.redirect(resolved.url);
+  } catch (err) {
+    sendError(res, err);
+  }
+});
+
 router.get('/:id', protect, async (req, res) => {
   try {
     const lead = await Lead.findById(req.params.id).populate(LEAD_DETAIL_FIELDS);
     if (!lead) return res.status(404).json({ message: 'Lead not found' });
-    res.json(lead);
+    res.json(formatLeadResponse(lead));
   } catch (err) {
     sendError(res, err);
   }
@@ -553,7 +600,7 @@ router.post('/', protect, upload.fields(docFields), async (req, res) => {
     await lead.populate(LEAD_LIST_FIELDS);
     dashCache.invalidateCrm();
     dashCache.invalidateAdmin();
-    res.status(201).json(lead);
+    res.status(201).json(formatLeadResponse(lead));
   } catch (err) {
     sendError(res, err);
   }
@@ -651,7 +698,7 @@ router.put('/:id/documents', protect, upload.fields(docFields), async (req, res)
 
     await lead.save();
     await lead.populate(LEAD_DETAIL_FIELDS);
-    res.json(lead);
+    res.json(formatLeadResponse(lead));
   } catch (err) {
     sendError(res, err);
   }
@@ -720,7 +767,7 @@ router.put('/:id/stage', protect, async (req, res) => {
         .catch((err) => console.error(`❌ Stage notification email failed (${stage}):`, err));
     }
 
-    res.json({ ...lead.toObject(), ...tokenExtras });
+    res.json({ ...formatLeadResponse(lead), ...tokenExtras });
   } catch (err) {
     sendError(res, err);
   }
@@ -744,7 +791,7 @@ router.put('/:id/assign', protect, async (req, res) => {
     await lead.save();
     await lead.populate([{ path: 'assignedTo', select: 'name email points' }]);
     dashCache.invalidateCrm();
-    res.json(lead);
+    res.json(formatLeadResponse(lead));
   } catch (err) {
     sendError(res, err);
   }
@@ -841,7 +888,7 @@ router.put('/:id', protect, async (req, res) => {
     if (!lead) return res.status(404).json({ message: 'Lead not found' });
     dashCache.invalidateCrm();
     dashCache.invalidateAdmin();
-    res.json(lead);
+    res.json(formatLeadResponse(lead));
   } catch (err) {
     sendError(res, err);
   }

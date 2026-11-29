@@ -84,8 +84,21 @@ async function compressAndUpload(file, { folder = 'kalpanasolar/leads' } = {}) {
       },
       (err, result) => {
         if (err) return reject(err);
+        const isPdf = result.format === 'pdf' || (file.mimetype && file.mimetype.includes('pdf'));
+        let finalUrl = result.secure_url;
+        if (isPdf && isCloudinaryConfigured()) {
+          try {
+            finalUrl = cloudinary.utils.private_download_url(result.public_id, 'pdf', {
+              resource_type: result.resource_type || 'image',
+              type: 'upload',
+              expires_at: Math.floor(Date.now() / 1000) + 86400 * 365,
+            });
+          } catch {
+            finalUrl = result.secure_url;
+          }
+        }
         resolve({
-          url: result.secure_url,
+          url: finalUrl,
           publicId: result.public_id,
           bytes: result.bytes,
           originalBytes: file.size,
