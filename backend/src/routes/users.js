@@ -1,7 +1,9 @@
 const express = require('express');
 const router = express.Router();
 const User = require('../models/User');
-const { protect, adminOnly, teamViewAccess } = require('../middleware/auth');
+const {
+  protect, adminOnly, teamViewAccess, invalidateUserAuth, invalidateAllUserAuth,
+} = require('../middleware/auth');
 const { parsePagination, paginationMeta } = require('../utils/pagination');
 const { tokenPayloadForUser } = require('../utils/token');
 const { sendError } = require('../utils/sendError');
@@ -58,7 +60,7 @@ router.get('/', protect, adminOnly, async (req, res) => {
     }
 
     const [users, total] = await Promise.all([
-      User.find(filter).select('-password').sort({ createdAt: -1 }).skip(skip).limit(limit),
+      User.find(filter).select('-password').sort({ createdAt: -1 }).skip(skip).limit(limit).lean(),
       User.countDocuments(filter),
     ]);
 
@@ -72,6 +74,7 @@ router.post('/reset-points', protect, adminOnly, async (req, res) => {
   try {
     await User.updateMany({}, { $set: { points: 0 } });
     dashCache.invalidateCrm();
+    invalidateAllUserAuth();
     const me = await User.findById(req.user._id).select('-password');
     res.json({
       message: 'All reward points reset to 0',
@@ -87,6 +90,7 @@ router.post('/:id/reset-points', protect, adminOnly, async (req, res) => {
     const user = await User.findByIdAndUpdate(req.params.id, { points: 0 }, { new: true }).select('-password');
     if (!user) return res.status(404).json({ message: 'User not found' });
     dashCache.invalidateCrm();
+    invalidateUserAuth(user._id);
     const payload = String(user._id) === String(req.user._id) ? tokenPayloadForUser(user) : {};
     res.json({ ...user.toObject(), ...payload });
   } catch (err) {
@@ -110,6 +114,8 @@ router.post('/', protect, adminOnly, async (req, res) => {
     res.status(201).json({
       _id: user._id, name: user.name, email: user.email, role: user.role, phone: user.phone,
       empCode: user.empCode,
+      isActive: user.isActive,
+      points: user.points ?? 0,
       handlesComplaints: user.handlesComplaints,
       canAccessQuotations: user.canAccessQuotations,
     });
@@ -136,6 +142,7 @@ router.put('/:id', protect, adminOnly, async (req, res) => {
 
     await user.save();
     dashCache.invalidateAdmin();
+    invalidateUserAuth(user._id);
     const json = {
       _id: user._id,
       name: user.name,
@@ -144,6 +151,7 @@ router.put('/:id', protect, adminOnly, async (req, res) => {
       phone: user.phone,
       empCode: user.empCode,
       isActive: user.isActive,
+      points: user.points ?? 0,
       handlesComplaints: user.handlesComplaints,
       canAccessQuotations: user.canAccessQuotations,
     };
@@ -160,6 +168,7 @@ router.delete('/:id', protect, adminOnly, async (req, res) => {
   try {
     await User.findByIdAndDelete(req.params.id);
     dashCache.invalidateAdmin();
+    invalidateUserAuth(req.params.id);
     res.json({ message: 'User deleted' });
   } catch (err) {
     sendError(res, err);

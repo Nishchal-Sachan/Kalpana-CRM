@@ -24,7 +24,7 @@ export default function Users() {
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [loading, setLoading] = useState(true);
   const { user: currentUser } = useAuth();
-  const { invalidateDashboardCrm, invalidateAssignees } = useDataCache();
+  const { invalidateDashboardCrm, invalidateDashboardAdmin, invalidateAssignees } = useDataCache();
 
   const emptyForm = { name: '', email: '', password: '', role: 'user', phone: '', empCode: '', isActive: true, handlesComplaints: false, canAccessQuotations: false };
   const [form, setForm] = useState(emptyForm);
@@ -60,32 +60,53 @@ export default function Users() {
   const openCreate = () => { setEditing(null); setForm(emptyForm); setShowModal(true); };
   const openEdit = (u) => {
     setEditing(u);
-    setForm({ name: u.name, email: u.email, password: '', role: u.role, phone: u.phone || '', empCode: u.empCode || '', isActive: u.isActive, handlesComplaints: Boolean(u.handlesComplaints), canAccessQuotations: Boolean(u.canAccessQuotations) });
+    setForm({
+      name: u.name || '',
+      email: u.email || '',
+      password: '',
+      role: u.role || 'user',
+      phone: u.phone || '',
+      empCode: u.empCode || '',
+      isActive: Boolean(u.isActive ?? true),
+      handlesComplaints: Boolean(u.handlesComplaints),
+      canAccessQuotations: Boolean(u.canAccessQuotations),
+    });
     setShowModal(true);
   };
 
   const handleSave = async (e) => {
     e.preventDefault();
-    if (!form.name || !form.email) return toast.error('Name and email required');
+    if (!form.name.trim() || !form.email.trim()) return toast.error('Name and email required');
     if (!editing && !form.password) return toast.error('Password required for new user');
     setSaving(true);
     try {
-      const payload = { ...form };
+      const payload = {
+        ...form,
+        name: form.name.trim(),
+        email: form.email.trim(),
+      };
       if (payload.password) {
         payload.password = await hashPassword(payload.password);
       } else {
         delete payload.password;
       }
       if (editing) {
-        await api.put(`/users/${editing._id}`, payload);
+        const res = await api.put(`/users/${editing._id}`, payload);
+        const updatedUser = res.data?.user || res.data;
+        setUsers((prev) =>
+          prev.map((u) => (u._id === editing._id ? { ...u, ...updatedUser } : u))
+        );
         toast.success('User updated');
       } else {
-        await api.post('/users', payload);
+        const res = await api.post('/users', payload);
+        const createdUser = res.data?.user || res.data;
+        setUsers((prev) => [{ isActive: true, points: 0, ...createdUser }, ...prev]);
         toast.success('User created');
       }
       invalidateAssignees();
+      invalidateDashboardAdmin();
+      invalidateDashboardCrm();
       setShowModal(false);
-      loadUsers();
     } catch (err) {
       showApiError(err, 'Could not save user.');
     } finally {
@@ -183,7 +204,7 @@ export default function Users() {
                         <td className="py-3 px-3">
                           <div className="flex items-center gap-2">
                             <div className="w-8 h-8 bg-solar-100 rounded-full flex items-center justify-center text-solar-700 font-bold text-xs">
-                              {u.name.charAt(0).toUpperCase()}
+                              {(u.name || '?').charAt(0).toUpperCase()}
                             </div>
                             <div>
                               <div className="font-medium text-gray-800 flex items-center gap-2">
@@ -223,14 +244,14 @@ export default function Users() {
                         </td>
                         <td className="py-3 px-3">
                           <div className="flex gap-2">
-                            <button onClick={() => handleResetUserPoints(u._id, u.name)} className="btn-secondary p-1.5" title="Reset points">
+                            <button type="button" onClick={() => handleResetUserPoints(u._id, u.name)} className="btn-secondary p-1.5" title="Reset points">
                               <RotateCcw className="w-3.5 h-3.5" />
                             </button>
-                            <button onClick={() => openEdit(u)} className="btn-secondary p-1.5">
+                            <button type="button" onClick={() => openEdit(u)} className="btn-secondary p-1.5" title="Edit user">
                               <Edit2 className="w-3.5 h-3.5" />
                             </button>
                             {u._id !== currentUser?._id && (
-                              <button onClick={() => handleDelete(u._id, u.name)} className="btn-danger p-1.5">
+                              <button type="button" onClick={() => handleDelete(u._id, u.name)} className="btn-danger p-1.5" title="Delete user">
                                 <Trash2 className="w-3.5 h-3.5" />
                               </button>
                             )}
@@ -239,7 +260,7 @@ export default function Users() {
                       </tr>
                     ))}
                     {users.length === 0 && (
-                      <tr><td colSpan={8} className="text-center py-12 text-gray-400">No users found</td></tr>
+                      <tr><td colSpan={9} className="text-center py-12 text-gray-400">No users found</td></tr>
                     )}
                   </tbody>
                 </table>
@@ -256,11 +277,11 @@ export default function Users() {
         </div>
 
         {showModal && (
-          <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
-            <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md p-4 sm:p-6">
+          <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4 overflow-y-auto">
+            <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md p-4 sm:p-6 max-h-[90vh] overflow-y-auto my-auto">
               <div className="flex items-center justify-between mb-5">
                 <h3 className="font-bold text-gray-900 text-lg">{editing ? 'Edit User' : 'Create New User'}</h3>
-                <button onClick={() => setShowModal(false)} className="text-gray-400 hover:text-gray-600">
+                <button type="button" onClick={() => setShowModal(false)} className="text-gray-400 hover:text-gray-600">
                   <X className="w-5 h-5" />
                 </button>
               </div>

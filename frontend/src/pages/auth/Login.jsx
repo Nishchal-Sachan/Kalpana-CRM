@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { preloadRoute } from '../../App';
+import api from '../../api/axios';
 import toast from 'react-hot-toast';
 import { showApiError } from '../../utils/apiError';
 import { Mail, Lock, Eye, EyeOff, ArrowRight } from 'lucide-react';
@@ -20,7 +21,10 @@ export default function Login() {
     preloadRoute('/crm');
     if (user) {
       navigate('/crm', { replace: true });
+      return;
     }
+    // Pre-warm backend server & TLS connection while the user types credentials
+    api.get('/health').catch(() => {});
   }, [user, navigate]);
 
   const handleSubmit = async (e) => {

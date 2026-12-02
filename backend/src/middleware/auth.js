@@ -1,5 +1,17 @@
 const jwt = require('jsonwebtoken');
 const User = require('../models/User');
+const cache = require('../utils/cache');
+
+const USER_AUTH_CACHE_PREFIX = 'auth:user:';
+const USER_AUTH_TTL_SECONDS = 60;
+
+function invalidateUserAuth(userId) {
+  if (userId) cache.invalidatePrefix(`${USER_AUTH_CACHE_PREFIX}${String(userId)}`);
+}
+
+function invalidateAllUserAuth() {
+  cache.invalidatePrefix(USER_AUTH_CACHE_PREFIX);
+}
 
 const ROLES = {
   ADMIN: 'admin',
@@ -67,16 +79,27 @@ const protect = async (req, res, next) => {
       token = req.headers.authorization.split(' ')[1];
       const decoded = jwt.verify(token, process.env.JWT_SECRET);
 
-      const fromJwt = userFromToken(decoded);
-      if (fromJwt) {
-        req.user = fromJwt;
+      const cacheKey = `${USER_AUTH_CACHE_PREFIX}${String(decoded.id)}`;
+      const cachedUser = cache.get(cacheKey);
+      if (cachedUser) {
+        if (!cachedUser.isActive) {
+          return res.status(401).json({ message: 'Not authorized' });
+        }
+        req.user = cachedUser;
         return next();
       }
 
-      req.user = await User.findById(decoded.id).select('-password');
-      if (!req.user || !req.user.isActive) {
+      const dbUser = await User.findById(decoded.id)
+        .select('name email role phone empCode points handlesComplaints canAccessQuotations isActive')
+        .lean();
+      if (!dbUser) {
         return res.status(401).json({ message: 'Not authorized' });
       }
+      cache.set(cacheKey, dbUser, USER_AUTH_TTL_SECONDS);
+      if (!dbUser.isActive) {
+        return res.status(401).json({ message: 'Not authorized' });
+      }
+      req.user = dbUser;
       next();
     } catch {
       return res.status(401).json({ message: 'Token invalid' });
@@ -128,6 +151,8 @@ module.exports = {
   stockAccess,
   stockItemManage,
   stockTransact,
+  invalidateUserAuth,
+  invalidateAllUserAuth,
   ROLES,
   isAdmin,
   isSalesManager,

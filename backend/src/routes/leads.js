@@ -186,16 +186,18 @@ router.get('/', protect, async (req, res) => {
 
     const [leads, total] = await Promise.all([
       Lead.find(filter)
+        .select('-notes -stageHistory -documents')
         .populate(LEAD_LIST_FIELDS)
         .sort({ updatedAt: -1 })
         .skip(skip)
-        .limit(limit),
+        .limit(limit)
+        .lean(),
       Lead.countDocuments(filter),
     ]);
 
     const totalPages = Math.max(1, Math.ceil(total / limit));
     res.json({
-      leads: leads.map(formatLeadResponse),
+      leads,
       pagination: {
         page,
         limit,
@@ -275,14 +277,16 @@ router.get('/first-paid', protect, async (req, res) => {
 
     const leadIds = rawLeads.map((l) => l._id);
     const populatedLeads = await Lead.find({ _id: { $in: leadIds } })
-      .populate(LEAD_DETAIL_FIELDS);
+      .select('-notes -stageHistory -documents')
+      .populate([...LEAD_LIST_FIELDS, { path: 'payments.recordedBy', select: 'name email' }])
+      .lean();
 
     const leadMap = new Map(populatedLeads.map((l) => [String(l._id), l]));
     const leads = leadIds.map((id) => leadMap.get(String(id))).filter(Boolean);
 
     const totalPages = Math.max(1, Math.ceil(total / limit));
     res.json({
-      leads: leads.map(formatLeadResponse),
+      leads,
       stats: {
         totalCustomers: stats.count || total,
         totalPlantCost: stats.totalPlantCost || 0,
@@ -394,14 +398,16 @@ router.get('/pending-balance', protect, async (req, res) => {
 
     const leadIds = rawLeads.map((l) => l._id);
     const populatedLeads = await Lead.find({ _id: { $in: leadIds } })
-      .populate(LEAD_DETAIL_FIELDS);
+      .select('-notes -stageHistory -documents')
+      .populate([...LEAD_LIST_FIELDS, { path: 'payments.recordedBy', select: 'name email' }])
+      .lean();
 
     const leadMap = new Map(populatedLeads.map((l) => [String(l._id), l]));
     const leads = leadIds.map((id) => leadMap.get(String(id))).filter(Boolean);
 
     const totalPages = Math.max(1, Math.ceil(total / limit));
     res.json({
-      leads: leads.map(formatLeadResponse),
+      leads,
       stats: {
         totalPendingCustomers: stats.count || total,
         totalPlantCost: stats.totalPlantCost || 0,

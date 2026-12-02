@@ -33,6 +33,8 @@ export function AuthProvider({ children }) {
     if (sessionUser) {
       setUser(sessionUser);
       setLoading(false);
+      // Silently sync permissions/role in background without blocking initial UI render
+      api.get('/auth/me').catch(() => {});
       return;
     }
 

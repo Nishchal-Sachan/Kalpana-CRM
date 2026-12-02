@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect } from 'react'
 import { Routes, Route, Navigate } from 'react-router-dom'
 import { Toaster } from 'react-hot-toast'
 import ProtectedRoute from './components/ProtectedRoute'
+import { useAuth } from './context/AuthContext'
 
 import Login from './pages/auth/Login'
 
@@ -74,23 +75,30 @@ function LazyPage({ children, ...routeProps }) {
 }
 
 export default function App() {
+  const { user, isAdmin, canAccessQuotations } = useAuth();
+
   useEffect(() => {
-    // When browser is idle, pre-warm core CRM routes so page transitions feel instant
+    if (!user) return;
+    // After login, pre-warm core CRM routes during browser idle so page transitions feel instant
     const preloadCommon = () => {
       routeLoaders['/crm']?.();
       routeLoaders['/crm/leads']?.();
       routeLoaders['/crm/first-paid']?.();
       routeLoaders['/crm/pending-balance']?.();
-      routeLoaders['/admin/quotations']?.();
       routeLoaders['/crm/leads/new']?.();
+      if (canAccessQuotations) routeLoaders['/admin/quotations']?.();
+      if (isAdmin) {
+        routeLoaders['/crm/users']?.();
+        routeLoaders['/admin']?.();
+      }
     };
 
     if ('requestIdleCallback' in window) {
-      window.requestIdleCallback(preloadCommon, { timeout: 2500 });
+      window.requestIdleCallback(preloadCommon, { timeout: 1000 });
     } else {
-      setTimeout(preloadCommon, 1200);
+      setTimeout(preloadCommon, 400);
     }
-  }, []);
+  }, [user, isAdmin, canAccessQuotations]);
   return (
     <>
       <Toaster

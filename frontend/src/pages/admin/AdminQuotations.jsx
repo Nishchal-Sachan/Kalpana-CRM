@@ -7,6 +7,7 @@ import {
 } from 'lucide-react';
 import api from '../../api/axios';
 import Layout from '../../components/Layout';
+import { useAuth } from '../../context/AuthContext';
 import toast from 'react-hot-toast';
 import logo from '../../assets/kalpana-logo.png';
 import signature from '../../assets/signature.png';
@@ -54,6 +55,7 @@ const STRUCTURE_OPTIONS = [
 
 export default function AdminQuotations() {
   const navigate = useNavigate();
+  const { isAdmin, canAccessStock } = useAuth();
 
   // Mode: builder vs history
   const [viewMode, setViewMode] = useState('builder');
@@ -105,11 +107,20 @@ export default function AdminQuotations() {
   const [showItemizedSection, setShowItemizedSection] = useState(false);
   const [items, setItems] = useState([]);
   const [stockItems, setStockItems] = useState([]);
+  const [stockLoaded, setStockLoaded] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [showDropdown, setShowDropdown] = useState(false);
 
-  // Automatic Payment Calculation (Section 4)
-  const numericTotal = Number(totalSystemAmount) || 0;
+  // Automatic Total & Payment Calculation (Base System + Optional / Additional Items)
+  const baseSystemAmount = Math.max(0, Number(totalSystemAmount) || 0);
+  const visibleOptionalItems = items.filter(
+    (it) => (it.name && it.name.trim()) || (Number(it.price) || 0) > 0
+  );
+  const optionalsTotal = visibleOptionalItems.reduce(
+    (sum, it) => sum + ((Number(it.qty) || 0) * (Number(it.price) || 0) * (1 + (Number(it.gst) || 0) / 100)),
+    0
+  );
+  const numericTotal = Math.round(baseSystemAmount + optionalsTotal);
   const advancePayment70 = Math.round(numericTotal * 0.70);
   const balancePayment30 = Math.round(numericTotal * 0.30);
 
@@ -132,10 +143,70 @@ export default function AdminQuotations() {
 
   useEffect(() => {
     fetchHistory();
-    api.get('/stock/items', { params: { picker: 1, limit: 1000 } })
-      .then(res => setStockItems(res.data.items || []))
-      .catch(err => console.error('Failed to load stock items:', err));
   }, []);
+
+  // Load inventory picker items lazily when Optional / Additionals section is expanded
+  useEffect(() => {
+    if (!showItemizedSection || stockLoaded) return;
+    const req = canAccessStock
+      ? api.get('/stock/items', { params: { picker: 1, limit: 1000 } })
+      : api.get('/stock/public/items');
+    req
+      .then(res => {
+        setStockItems(res.data.items || []);
+        setStockLoaded(true);
+      })
+      .catch(err => console.error('Failed to load stock items:', err));
+  }, [showItemizedSection, stockLoaded, canAccessStock]);
+
+  const buildQuotationPayload = () => {
+    const normalizedItems = visibleOptionalItems.map((it) => ({
+      name: (it.name && it.name.trim()) || 'Additional Item',
+      hsn: it.hsn || '',
+      qty: Number(it.qty) || 1,
+      unit: it.unit || 'Nos',
+      price: Number(it.price) || 0,
+      gst: Number(it.gst) || 0,
+    }));
+
+    return {
+      estimateNo,
+      date: estimateDate,
+      customerName: customerName.trim(),
+      customerPhone: customerPhone.trim(),
+      customerCity: customerCity.trim(),
+      customerAddress: customerAddress.trim(),
+      category: projectCategory.toLowerCase(),
+      projectCategory,
+      systemType,
+      systemDetails: {
+        panelCompanyType,
+        panelWattage,
+        panelQty: Number(panelQty) || 0,
+        panelWarranty,
+        inverterNameType,
+        inverterLoad,
+        inverterWarranty,
+        batteryNameType: systemType === 'On-Grid' ? 'N/A' : batteryNameType,
+        batteryCapacity: systemType === 'On-Grid' ? 'N/A' : batteryCapacity,
+        batteryQty: systemType === 'On-Grid' ? 0 : Number(batteryQty) || 0,
+        batteryWarranty: systemType === 'On-Grid' ? 'N/A' : batteryWarranty,
+        structureType,
+        wiringType,
+        totalSystemAmount: baseSystemAmount,
+        optionalsTotal: Math.round(optionalsTotal),
+        hasOptionalItems: normalizedItems.length > 0,
+      },
+      paymentSplit: {
+        advance70: advancePayment70,
+        balance30: balancePayment30,
+      },
+      items: normalizedItems,
+      subTotal: baseSystemAmount,
+      totalGst: 0,
+      grandTotal: numericTotal,
+    };
+  };
 
   // Save Quotation to History
   const handleSaveQuotation = async () => {
@@ -153,49 +224,7 @@ export default function AdminQuotations() {
     }
 
     try {
-      await api.post('/quotations', {
-        estimateNo,
-        date: estimateDate,
-        customerName: customerName.trim(),
-        customerPhone: customerPhone.trim(),
-        customerCity: customerCity.trim(),
-        customerAddress: customerAddress.trim(),
-        category: projectCategory.toLowerCase(),
-        projectCategory,
-        systemType,
-        systemDetails: {
-          panelCompanyType,
-          panelWattage,
-          panelQty: Number(panelQty) || 0,
-          panelWarranty,
-          inverterNameType,
-          inverterLoad,
-          inverterWarranty,
-          batteryNameType: systemType === 'On-Grid' ? 'N/A' : batteryNameType,
-          batteryCapacity: systemType === 'On-Grid' ? 'N/A' : batteryCapacity,
-          batteryQty: systemType === 'On-Grid' ? 0 : Number(batteryQty) || 0,
-          batteryWarranty: systemType === 'On-Grid' ? 'N/A' : batteryWarranty,
-          structureType,
-          wiringType,
-          totalSystemAmount: numericTotal,
-        },
-        paymentSplit: {
-          advance70: advancePayment70,
-          balance30: balancePayment30,
-        },
-        items: items.length > 0 ? items : [{
-          name: `${projectCategory} ${systemType} Solar System (${calculatedCapacityKW})`,
-          hsn: '8541',
-          qty: 1,
-          unit: 'Set',
-          price: numericTotal,
-          gst: 0
-        }],
-        subTotal: numericTotal,
-        totalGst: 0,
-        grandTotal: numericTotal,
-      });
-
+      await api.post('/quotations', buildQuotationPayload());
       toast.success('Quotation saved to history!');
       fetchHistory();
       setViewMode('history');
@@ -205,8 +234,9 @@ export default function AdminQuotations() {
     }
   };
 
-  // Print / Save PDF
-  const handlePrintQuotation = async () => {
+  // Print / Save PDF — invoke window.print() synchronously inside the tap gesture
+  // so mobile Chrome and iOS Safari do not drop user activation across async awaits.
+  const handlePrintQuotation = () => {
     if (!customerName.trim()) {
       toast.error('Please enter Customer Name before printing.');
       return;
@@ -216,54 +246,11 @@ export default function AdminQuotations() {
       return;
     }
 
-    try {
-      await api.post('/quotations', {
-        estimateNo,
-        date: estimateDate,
-        customerName: customerName.trim(),
-        customerPhone: customerPhone.trim(),
-        customerCity: customerCity.trim(),
-        customerAddress: customerAddress.trim(),
-        category: projectCategory.toLowerCase(),
-        projectCategory,
-        systemType,
-        systemDetails: {
-          panelCompanyType,
-          panelWattage,
-          panelQty: Number(panelQty) || 0,
-          panelWarranty,
-          inverterNameType,
-          inverterLoad,
-          inverterWarranty,
-          batteryNameType: systemType === 'On-Grid' ? 'N/A' : batteryNameType,
-          batteryCapacity: systemType === 'On-Grid' ? 'N/A' : batteryCapacity,
-          batteryQty: systemType === 'On-Grid' ? 0 : Number(batteryQty) || 0,
-          batteryWarranty: systemType === 'On-Grid' ? 'N/A' : batteryWarranty,
-          structureType,
-          wiringType,
-          totalSystemAmount: numericTotal,
-        },
-        paymentSplit: {
-          advance70: advancePayment70,
-          balance30: balancePayment30,
-        },
-        items: items.length > 0 ? items : [{
-          name: `${projectCategory} ${systemType} Solar System (${calculatedCapacityKW})`,
-          hsn: '8541',
-          qty: 1,
-          unit: 'Set',
-          price: numericTotal,
-          gst: 0
-        }],
-        subTotal: numericTotal,
-        totalGst: 0,
-        grandTotal: numericTotal,
-      });
-      fetchHistory();
-    } catch (err) {
-      console.warn('Auto-save before print note:', err);
-    }
+    api.post('/quotations', buildQuotationPayload())
+      .then(() => fetchHistory())
+      .catch((err) => console.warn('Auto-save before print note:', err));
 
+    window.focus?.();
     window.print();
   };
 
@@ -275,6 +262,11 @@ export default function AdminQuotations() {
     }
     const cleanPhone = customerPhone.replace(/\D/g, '');
     const isBatteryApplicable = systemType !== 'On-Grid';
+    const optionalLines = visibleOptionalItems.length > 0
+      ? `\n📦 *OPTIONAL / ADDITIONAL ITEMS:*\n${visibleOptionalItems
+          .map((it, i) => `${i + 1}. ${it.name?.trim() || 'Additional Item'} (${it.qty} ${it.unit || 'Nos'}) — ₹ ${Math.round((Number(it.qty) || 0) * (Number(it.price) || 0) * (1 + (Number(it.gst) || 0) / 100)).toLocaleString('en-IN')}`)
+          .join('\n')}\n`
+      : '';
 
     const msg = `*KALPANA SOLAR — QUOTATION ESTIMATE #${estimateNo}*
 📅 *Date:* ${estimateDate}
@@ -292,9 +284,9 @@ export default function AdminQuotations() {
 • *Inverter Warranty:* ${inverterWarranty} Years
 ${isBatteryApplicable ? `• *Battery Bank:* ${batteryNameType} (${batteryCapacity} × ${batteryQty} Nos)\n• *Battery Warranty:* ${batteryWarranty} Years\n` : ''}• *Structure:* ${structureType}
 • *Wiring:* ${wiringType}
-
+${optionalLines}
 💰 *COMMERCIALS & PAYMENT TERMS:*
-• *Total System Cost:* ₹ ${numericTotal.toLocaleString('en-IN')} (All inclusive)
+${visibleOptionalItems.length > 0 ? `• *Base System Cost:* ₹ ${baseSystemAmount.toLocaleString('en-IN')}\n• *Optional / Additionals:* ₹ ${Math.round(optionalsTotal).toLocaleString('en-IN')}\n` : ''}• *Total System Cost:* ₹ ${numericTotal.toLocaleString('en-IN')} (All inclusive)
 • *70% Advance:* ₹ ${advancePayment70.toLocaleString('en-IN')}
 • *30% After Installation:* ₹ ${balancePayment30.toLocaleString('en-IN')}
 
@@ -323,6 +315,11 @@ Kalpana Solar · Kanpur (U.P.)
       return;
     }
     const isBatteryApplicable = systemType !== 'On-Grid';
+    const optionalLines = visibleOptionalItems.length > 0
+      ? `\nOPTIONAL / ADDITIONAL ITEMS:\n${visibleOptionalItems
+          .map((it, i) => `${i + 1}. ${it.name?.trim() || 'Additional Item'} (${it.qty} ${it.unit || 'Nos'}) — ₹ ${Math.round((Number(it.qty) || 0) * (Number(it.price) || 0) * (1 + (Number(it.gst) || 0) / 100)).toLocaleString('en-IN')}`)
+          .join('\n')}\n`
+      : '';
     const subject = `Solar System Quotation Estimate #${estimateNo} for ${customerName} — Kalpana Solar`;
     const body = `Dear ${customerName},
 
@@ -342,9 +339,9 @@ SYSTEM CONFIGURATION:
 • Solar Inverter: ${inverterNameType} (${inverterLoad}) — ${inverterWarranty} Years Warranty
 ${isBatteryApplicable ? `• Battery Bank: ${batteryNameType} (${batteryCapacity} × ${batteryQty} Nos) — ${batteryWarranty} Years Warranty\n` : ''}• Mounting Structure: ${structureType}
 • Cabling & Wiring: ${wiringType}
-
+${optionalLines}
 COMMERCIAL TERMS:
-• Total Quoted Amount: ₹ ${numericTotal.toLocaleString('en-IN')}
+${visibleOptionalItems.length > 0 ? `• Base System Cost: ₹ ${baseSystemAmount.toLocaleString('en-IN')}\n• Optional / Additionals: ₹ ${Math.round(optionalsTotal).toLocaleString('en-IN')}\n` : ''}• Total Quoted Amount: ₹ ${numericTotal.toLocaleString('en-IN')}
 • Advance Payment (70%): ₹ ${advancePayment70.toLocaleString('en-IN')}
 • Balance After Installation (30%): ₹ ${balancePayment30.toLocaleString('en-IN')}
 
@@ -384,6 +381,7 @@ Office: 12 A Rajendra Nagar Naubasta Kanpur 208021`;
     setProjectCategory(q.projectCategory || (q.category === 'commercial' ? 'Commercial' : 'Residential'));
     setSystemType(q.systemType || 'On-Grid');
 
+    const baseAmount = q.systemDetails?.totalSystemAmount ?? q.subTotal ?? q.grandTotal ?? '';
     if (q.systemDetails) {
       setPanelCompanyType(q.systemDetails.panelCompanyType || '');
       setPanelWattage(q.systemDetails.panelWattage || '');
@@ -398,21 +396,32 @@ Office: 12 A Rajendra Nagar Naubasta Kanpur 208021`;
       setBatteryWarranty(q.systemDetails.batteryWarranty || '3');
       setStructureType(q.systemDetails.structureType || STRUCTURE_OPTIONS[0]);
       setWiringType(q.systemDetails.wiringType || WIRING_OPTIONS[0]);
-      setTotalSystemAmount(String(q.systemDetails.totalSystemAmount || q.grandTotal || ''));
+      setTotalSystemAmount(String(baseAmount));
     } else {
       setTotalSystemAmount(String(q.grandTotal || ''));
     }
 
-    if (q.items && q.items.length > 0) {
-      setItems(q.items.map(item => ({
-        name: item.name,
-        hsn: item.hsn || '',
-        qty: item.qty,
-        unit: item.unit || 'Nos',
-        price: item.price,
-        gst: item.gst
-      })));
+    let loadedOptionals = [];
+    if (Array.isArray(q.items) && q.items.length > 0) {
+      const hasFlag = q.systemDetails?.hasOptionalItems;
+      const isLegacySyntheticRow =
+        hasFlag === undefined &&
+        q.items.length === 1 &&
+        q.items[0].unit === 'Set' &&
+        Number(q.items[0].price) === Number(baseAmount);
+      if (!isLegacySyntheticRow) {
+        loadedOptionals = q.items.map(item => ({
+          name: item.name,
+          hsn: item.hsn || '',
+          qty: item.qty,
+          unit: item.unit || 'Nos',
+          price: item.price,
+          gst: item.gst || 0,
+        }));
+      }
     }
+    setItems(loadedOptionals);
+    setShowItemizedSection(loadedOptionals.length > 0);
 
     setViewMode('builder');
     toast.success(`Loaded Estimate #${q.estimateNo}`);
@@ -463,9 +472,6 @@ Office: 12 A Rajendra Nagar Naubasta Kanpur 208021`;
     setItems(items.filter((_, i) => i !== index));
   };
 
-  // Calculate sum of itemized items if user uses them
-  const itemizedTotal = items.reduce((sum, it) => sum + (it.qty * it.price * (1 + (it.gst || 0) / 100)), 0);
-
   const isBatteryApplicable = systemType !== 'On-Grid';
 
   return (
@@ -484,7 +490,7 @@ Office: 12 A Rajendra Nagar Naubasta Kanpur 208021`;
             width: 100% !important;
             max-width: 100% !important;
             height: auto !important;
-            min-height: auto !important;
+            min-height: 0 !important;
             overflow: visible !important;
             position: static !important;
             background: white !important;
@@ -501,6 +507,7 @@ Office: 12 A Rajendra Nagar Naubasta Kanpur 208021`;
             position: relative !important;
             width: 100% !important;
             max-width: 100% !important;
+            min-height: auto !important;
             margin: 0 !important;
             padding: 0 !important;
             box-shadow: none !important;
@@ -536,10 +543,10 @@ Office: 12 A Rajendra Nagar Naubasta Kanpur 208021`;
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-6">
           <div className="flex items-center gap-3">
             <button
-              onClick={() => navigate('/admin')}
+              onClick={() => navigate(isAdmin ? '/admin' : '/crm')}
               className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-gray-200 bg-white text-gray-600 text-sm font-semibold hover:bg-gray-50 transition shadow-xs"
             >
-              <ChevronLeft size={16} /> Admin Panel
+              <ChevronLeft size={16} /> {isAdmin ? 'Admin Panel' : 'CRM Dashboard'}
             </button>
             <div>
               <h1 className="text-xl sm:text-2xl font-black text-gray-900 tracking-tight flex items-center gap-2">
@@ -924,7 +931,9 @@ Office: 12 A Rajendra Nagar Naubasta Kanpur 208021`;
                 {/* 16. Total System Amount */}
                 <div className="sm:col-span-2 lg:col-span-4 bg-brand-50/60 p-4 rounded-2xl border border-brand-200 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
                   <div className="flex-1 w-full sm:w-auto">
-                    <label className="label text-brand-900 font-bold">Total Quoted System Amount (₹) *</label>
+                    <label className="label text-brand-900 font-bold">
+                      {visibleOptionalItems.length > 0 ? 'Base Solar System Amount (₹) *' : 'Total Quoted System Amount (₹) *'}
+                    </label>
                     <div className="relative mt-1">
                       <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-500 font-extrabold text-lg">₹</span>
                       <input
@@ -937,6 +946,21 @@ Office: 12 A Rajendra Nagar Naubasta Kanpur 208021`;
                         required
                       />
                     </div>
+                    {visibleOptionalItems.length > 0 && (
+                      <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
+                        <span className="px-2 py-0.5 rounded-md bg-white border border-brand-200 text-gray-700 font-semibold">
+                          System: {fmt(baseSystemAmount)}
+                        </span>
+                        <span className="text-brand-700 font-bold">+</span>
+                        <span className="px-2 py-0.5 rounded-md bg-white border border-brand-200 text-brand-700 font-semibold">
+                          Additionals: {fmt(optionalsTotal)}
+                        </span>
+                        <span className="text-brand-700 font-bold">=</span>
+                        <span className="px-2.5 py-0.5 rounded-md bg-brand-600 text-white font-black">
+                          Grand Total: {fmt(numericTotal)}
+                        </span>
+                      </div>
+                    )}
                     <p className="text-xs text-brand-700 font-semibold mt-1">
                       {numericTotal > 0 ? numWords(numericTotal) : 'Enter total amount to compute payment split'}
                     </p>
@@ -992,9 +1016,14 @@ Office: 12 A Rajendra Nagar Naubasta Kanpur 208021`;
                 onClick={() => setShowItemizedSection(!showItemizedSection)}
                 className="w-full flex items-center justify-between text-left font-bold text-gray-800 text-sm"
               >
-                <span className="flex items-center gap-2">
+                <span className="flex items-center gap-2 flex-wrap">
                   <Layers size={16} className="text-brand-500" />
                   <span>Optional or Additionals</span>
+                  {visibleOptionalItems.length > 0 && (
+                    <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-brand-50 text-brand-700 border border-brand-200">
+                      {visibleOptionalItems.length} item{visibleOptionalItems.length > 1 ? 's' : ''} · + {fmt(optionalsTotal)}
+                    </span>
+                  )}
                 </span>
                 {showItemizedSection ? <ChevronUp size={18} /> : <ChevronDown size={18} />}
               </button>
@@ -1003,9 +1032,9 @@ Office: 12 A Rajendra Nagar Naubasta Kanpur 208021`;
                 <div className="mt-4 pt-4 border-t border-gray-100 space-y-4">
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <p className="text-xs text-gray-500">
-                      Add specific component stock items if you wish to generate an itemized BOM alongside the solar specification.
+                      Added items appear directly on the quotation and automatically add to the total quoted amount.
                     </p>
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       {/* Inventory Dropdown Search */}
                       <div className="relative">
                         <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-gray-200 bg-white text-gray-700 text-xs">
@@ -1019,6 +1048,7 @@ Office: 12 A Rajendra Nagar Naubasta Kanpur 208021`;
                               setShowDropdown(true);
                             }}
                             onFocus={() => setShowDropdown(true)}
+                            onBlur={() => setTimeout(() => setShowDropdown(false), 150)}
                             className="border-none outline-none text-xs bg-transparent w-36"
                           />
                         </div>
@@ -1058,14 +1088,10 @@ Office: 12 A Rajendra Nagar Naubasta Kanpur 208021`;
                         <Plus size={14} /> Add Row
                       </button>
 
-                      {items.length > 0 && (
-                        <button
-                          type="button"
-                          onClick={() => setTotalSystemAmount(String(Math.round(itemizedTotal)))}
-                          className="btn-secondary py-1.5 px-3 text-xs text-brand-700 border-brand-200 bg-brand-50 hover:bg-brand-100"
-                        >
-                          Use Item Sum (₹{Math.round(itemizedTotal).toLocaleString('en-IN')})
-                        </button>
+                      {visibleOptionalItems.length > 0 && (
+                        <span className="py-1.5 px-3 rounded-lg text-xs font-bold text-brand-700 border border-brand-200 bg-brand-50">
+                          Additionals: + {fmt(optionalsTotal)}
+                        </span>
                       )}
                     </div>
                   </div>
@@ -1228,7 +1254,7 @@ Office: 12 A Rajendra Nagar Naubasta Kanpur 208021`;
 
       {/* ── High-Fidelity Printable Estimate Sheet (#print-invoice) ── */}
       {viewMode === 'builder' && (
-        <div className="flex justify-center bg-gray-50 pb-16 print-invoice-wrapper">
+        <div className="bg-gray-50 pb-16 px-2 sm:px-4 overflow-x-auto print-invoice-wrapper">
           <div
             id="print-invoice"
             className="bg-white w-[210mm] min-h-[297mm] shadow-lg border border-gray-200 mx-auto text-black font-sans relative"
@@ -1403,12 +1429,75 @@ Office: 12 A Rajendra Nagar Naubasta Kanpur 208021`;
                 </table>
               </div>
 
+              {/* ── Optional / Additional Items Table (shown whenever added) ── */}
+              {visibleOptionalItems.length > 0 && (
+                <div>
+                  <div className="flex items-center justify-between mb-1.5">
+                    <h4 className="text-[11px] font-bold text-gray-900 uppercase tracking-wider flex items-center gap-1.5">
+                      <Layers size={14} className="text-brand-600" /> Optional / Additional Items
+                    </h4>
+                    <span className="text-[10px] font-bold text-brand-700 bg-brand-50 px-2 py-0.5 rounded border border-brand-200">
+                      Additionals Total: {fmt(optionalsTotal)}
+                    </span>
+                  </div>
+                  <table className="w-full text-[11px] border-collapse border border-gray-200">
+                    <thead>
+                      <tr className="print-header-bg text-white text-[9px] font-bold uppercase tracking-wider" style={{ backgroundColor: ACCENT_COLOR }}>
+                        <th className="py-1.5 px-2 text-center w-[7%]">#</th>
+                        <th className="py-1.5 px-3 text-left w-[47%]">Item Description</th>
+                        <th className="py-1.5 px-2 text-center w-[14%]">Qty</th>
+                        <th className="py-1.5 px-3 text-right w-[16%]">Unit Rate</th>
+                        <th className="py-1.5 px-3 text-right w-[16%]">Amount</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-gray-200 text-gray-800">
+                      {visibleOptionalItems.map((it, idx) => {
+                        const qty = Number(it.qty) || 0;
+                        const price = Number(it.price) || 0;
+                        const lineTotal = qty * price * (1 + (Number(it.gst) || 0) / 100);
+                        return (
+                          <tr key={idx} className={idx % 2 === 0 ? 'bg-white' : 'bg-gray-50/40'}>
+                            <td className="py-1.5 px-2 text-center font-mono text-gray-500">{idx + 1}</td>
+                            <td className="py-1.5 px-3 font-semibold text-gray-900">
+                              {it.name?.trim() || 'Additional Item'}
+                            </td>
+                            <td className="py-1.5 px-2 text-center font-bold">{qty} {it.unit || 'Nos'}</td>
+                            <td className="py-1.5 px-3 text-right font-medium">{fmt(price)}</td>
+                            <td className="py-1.5 px-3 text-right font-bold text-gray-900">{fmt(lineTotal)}</td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                    <tfoot>
+                      <tr className="bg-brand-50/60 border-t border-brand-200 font-bold text-brand-900">
+                        <td colSpan={4} className="py-1.5 px-3 text-right text-[10px] uppercase tracking-wider">
+                          Optional / Additional Items Subtotal
+                        </td>
+                        <td className="py-1.5 px-3 text-right font-black">{fmt(optionalsTotal)}</td>
+                      </tr>
+                    </tfoot>
+                  </table>
+                </div>
+              )}
+
               {/* ── Section 4 & 5: Commercial Offer & Automatic 70/30 Payment Split ── */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-stretch">
+              <div className="grid grid-cols-1 sm:grid-cols-2 print:grid-cols-2 gap-4 items-stretch">
                 {/* Commercial Summary Box */}
                 <div className="p-3.5 rounded-xl border-2 border-brand-500 bg-brand-50/40 flex flex-col justify-between">
                   <div>
                     <p className="text-[10px] font-bold text-brand-900 uppercase tracking-wider">Total Quoted System Cost</p>
+                    {visibleOptionalItems.length > 0 && (
+                      <div className="mt-1.5 mb-1.5 space-y-0.5 text-[10px] text-gray-700 bg-white/80 rounded-lg px-2.5 py-1.5 border border-brand-200/80">
+                        <div className="flex justify-between">
+                          <span>Base Solar System Cost:</span>
+                          <span className="font-bold text-gray-900">{fmt(baseSystemAmount)}</span>
+                        </div>
+                        <div className="flex justify-between">
+                          <span>Optional / Additional Items:</span>
+                          <span className="font-bold text-brand-700">+ {fmt(optionalsTotal)}</span>
+                        </div>
+                      </div>
+                    )}
                     <p className="text-2xl font-black text-brand-900 mt-0.5">{fmt(numericTotal)}</p>
                     <p className="text-[10px] text-brand-800 font-semibold mt-1">
                       (All-inclusive: System Cost, GST, Transportation & Installation)

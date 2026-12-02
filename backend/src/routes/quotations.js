@@ -12,7 +12,9 @@ router.get('/', protect, quotationsAccess, async (req, res) => {
   try {
     const quotations = await Quotation.find()
       .populate('createdBy', 'name')
-      .sort({ createdAt: -1 });
+      .sort({ createdAt: -1 })
+      .limit(100)
+      .lean();
     res.json(quotations);
   } catch (err) {
     sendError(res, err);
