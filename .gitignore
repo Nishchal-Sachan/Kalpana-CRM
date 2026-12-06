@@ -6,12 +6,21 @@ backend/node_modules/
 # Build output
 frontend/dist/
 frontend/dist.zip
+*.zip
 
-# Environment files (NEVER commit these)
+# Environment & secret files (NEVER commit these)
 .env
-frontend/.env
-frontend/.env.production
-backend/.env
+.env.*
+**/.env
+**/.env.*
+!.env.example
+!**/.env.example
+*.pem
+*.key
+
+# Seed / local setup scripts
+backend/src/seed.js
+script.md
 
 # Logs
 *.log
@@ -20,4 +29,3 @@ npm-debug.log*
 # OS
 .DS_Store
 Thumbs.db
-script.md

@@ -1,16 +1,38 @@
-# React + Vite
+# Kalpana Solar — Frontend
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+React 19 + Vite 8 single-page application for the Kalpana Solar CRM, Inventory, and Quotation platform.
 
-Currently, two official plugins are available:
+## Tech Stack
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+- **React 19** + **React Router 7**
+- **Vite 8** + **Tailwind CSS 3**
+- **Axios**, **Lucide React**, **react-hot-toast**
 
-## React Compiler
+## Environment Setup
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+Copy `.env.example` to `.env` for local development (or `.env.production` for production builds):
 
-## Expanding the ESLint configuration
+```env
+VITE_API_URL=http://localhost:5000/api
+```
 
-If you are developing a production application, we recommend using TypeScript with type-aware lint rules enabled. Check out the [TS template](https://github.com/vitejs/vite/tree/main/packages/create-vite/template-react-ts) for information on how to integrate TypeScript and [`typescript-eslint`](https://typescript-eslint.io) in your project.
+`VITE_API_URL` is required at build/runtime; never commit `.env` files.
+
+## Available Scripts
+
+```bash
+npm install
+npm run dev       # Start local development server
+npm run build     # Build production bundle into dist/
+npm run preview   # Preview built bundle locally
+npm run lint      # Run ESLint
+```
+
+## Main Folders
+
+- `src/pages/auth/` — Sign-in page
+- `src/pages/crm/` — Dashboard, leads, lead detail, payments, attendance, complaints, orders, team, users
+- `src/pages/stock/` — Inventory, load groups (BOM), and vouchers
+- `src/pages/admin/` — Admin dashboard and solar quotation generator
+- `src/components/` — Shared layout, sidebar, route guards, pagination, and printable modals
+- `src/context/` — Application auth and client-side data state
